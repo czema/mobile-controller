@@ -5,9 +5,9 @@ RCSwitch rftrans = RCSwitch();
 
 int rf_recv_slot = -1;  // The current slot to store a RF remote value in.
 
-void store_rf_data(int slot, uint8_t protocol, uint8_t bits, uint32_t value) {
+void store_rf_data(int slot, uint8_t protocol, uint8_t bits, uint16_t pulse_length, uint32_t value) {
   // Write to EEPROM.
-  RFdata rf = {protocol, bits, value};
+  RFdata rf = {protocol, bits, pulse_length, value};
 
   int addr = RF_EEPROM_ADDR + (sizeof(RFdata) * slot);
   EEPROM.put(addr, rf);  // Store
@@ -37,7 +37,7 @@ int func_rf_erase(String data) {
   }
 
   Log.warn("func_rf_erase - Clearing slot %d.", slot);
-  store_rf_data(slot, -1, -1, -1);
+  store_rf_data(slot, -1, -1, -1, -1);
 
   return 1;
 }
@@ -84,11 +84,19 @@ int func_rf_send(String data) {
   RGB.control(true);
   RGB.color(0, 255, 0);
 
-  Log.info("func_rf_send - Sending protocol: %d, length: %d, value: %lu", rf.protocol, rf.bits, rf.value);
+  // Slots recorded before the pulse length was stored hold 0 or 0xFFFF here; fall back to the old fixed value.
+  uint16_t pulse_length = rf.pulse_length;
+  if (pulse_length == 0 || pulse_length == 0xFFFF) {
+    pulse_length = RF_DEFAULT_PULSE_LENGTH;
+  }
 
-  // Send immediately.
-  // For some reason, setProtocol(rf.protcol) prevents this from working.  The comments say the default is 1, but I think its zero.  It might need to be `protocol - 1`.
-  // If you encounter a remote that uses a different protocol and it doesn't work, try: `rftrans.setProtocol(rf.protocol - 1)`.
+  Log.info("func_rf_send - Sending protocol: %d, length: %d, pulse: %u, value: %lu", rf.protocol, rf.bits,
+           pulse_length, rf.value);
+
+  // Send immediately, using the pulse length measured when the code was recorded.  The receiver only accepts the
+  // signal if the timing matches the original remote.  Note `setProtocol(protocol)` on its own resets the pulse length
+  // to that protocol's default (350us for protocol 1), so set it explicitly.
+  rftrans.setProtocol(rf.protocol, pulse_length);
   rftrans.send(rf.value, rf.bits);
 
   RGB.control(false);
@@ -113,7 +121,8 @@ void rf_loop() {
 
     if (rf_recv_slot != -1) {
       // Write to memory and store in EEPROM.
-      store_rf_data(rf_recv_slot, (uint8_t)rftrans.getReceivedProtocol(), (uint8_t)rftrans.getReceivedBitlength(), rftrans.getReceivedValue());
+      store_rf_data(rf_recv_slot, (uint8_t)rftrans.getReceivedProtocol(), (uint8_t)rftrans.getReceivedBitlength(),
+                    (uint16_t)rftrans.getReceivedDelay(), rftrans.getReceivedValue());
 
       rf_recv_slot = -1;  // Reset
       RGB.control(false);
