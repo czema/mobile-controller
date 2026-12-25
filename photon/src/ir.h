@@ -3,7 +3,7 @@
 
 #include "Particle.h"
 
-constexpr int IR_RECV_PIN = D6;
+constexpr int IR_RECV_PIN = D2;
 constexpr int IR_MAX_DATA = 64;
 constexpr int IR_EEPROM_ADDR = 0;
 

@@ -58,14 +58,17 @@ int func_ir_recv(String data) {
     return -1;  // Cannot store more than 64 codes.
   }
 
-  ir_recv_slot = slot;
   RGB.control(true);
   RGB.color(128, 0, 0);
 
   // Start watching for a signal.  This is non-blocking, calling `decode` will let you know if a signal was received.
   // Transmitting a signal will cause the system to stop waiting for an incoming signal.
+  // This resets the receiver state, so it must happen before `ir_recv_slot` is set; otherwise `ir_loop` (which runs
+  // on a different thread) could decode the previous, still-buffered signal into the new slot.
   irrecv.enableIRIn();
   irrecv.blink13(true);
+
+  ir_recv_slot = slot;
 
   Log.info("Watching for an IR signal, will store in slot %d.", ir_recv_slot);
 
@@ -127,7 +130,7 @@ void ir_loop() {
 
       ir_recv_slot = -1;  // Reset
       irrecv.blink13(false);
-      RGB.control(true);
+      RGB.control(false);
     }
   }
 }
