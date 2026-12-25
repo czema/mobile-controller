@@ -1,5 +1,6 @@
 #include "rf.h"
 #include "RCSwitch.h"
+#include "slot.h"
 
 RCSwitch rftrans = RCSwitch();
 
@@ -26,14 +27,14 @@ int func_rf_dump(String data) {
 
 int func_rf_erase(String data) {
   // Erase the RF data in this slot.
-  int slot = atoi(data);
+  int slot = parse_slot(data, 256);
   if (slot == 255) {
     Log.error("Cannot use this function to clear entire EEPROM.  Use `ir_erase(255)` instead.");
 
     return 2;
-  } else if (slot > RF_MAX_DATA) {
-    Log.error("func_rf_erase - Cannot store more than %d codes.", RF_MAX_DATA);
-    return -1;  // Cannot store more than 64 codes.
+  } else if (slot < 0 || slot >= RF_MAX_DATA) {
+    Log.error("func_rf_erase - Invalid slot \"%s\", expecting 0-%d.", data.c_str(), RF_MAX_DATA - 1);
+    return -1;
   }
 
   Log.warn("func_rf_erase - Clearing slot %d.", slot);
@@ -46,18 +47,22 @@ int func_rf_recv(String data) {
   // Store the slot number and activate the RF receiver.
   // Store the protocol, bitLength, and bits in memory at this slot.
 
-  int slot = atoi(data);
-  if (slot > RF_MAX_DATA) {
-    Log.error("func_rf_recv - Cannot store more than %d codes.", RF_MAX_DATA);
-    return -1;  // Cannot store more than 64 codes.
+  int slot = parse_slot(data, RF_MAX_DATA);
+  if (slot < 0) {
+    Log.error("func_rf_recv - Invalid slot \"%s\", expecting 0-%d.", data.c_str(), RF_MAX_DATA - 1);
+    return -1;
   }
 
-  rf_recv_slot = slot;
   RGB.control(true);
   RGB.color(128, 0, 0);
 
   // Start watching for a signal.  This is non-blocking, calling `available` will let you know if a signal was received.
+  // Discard any code received before now, and only then set `rf_recv_slot`; otherwise `rf_loop` could store a stale
+  // code in the new slot.
   rftrans.enableReceive();
+  rftrans.resetAvailable();
+
+  rf_recv_slot = slot;
 
   Log.info("Watching for an RF signal, will store in slot %d.", rf_recv_slot);
 
@@ -66,9 +71,9 @@ int func_rf_recv(String data) {
 
 int func_rf_send(String data) {
   // Lookup the slot protocol/bitLength/bits from memory.
-  int slot = atoi(data);
-  if (slot > RF_MAX_DATA) {
-    Log.error("func_rf_send - Cannot store more than %d codes.", RF_MAX_DATA);
+  int slot = parse_slot(data, RF_MAX_DATA);
+  if (slot < 0) {
+    Log.error("func_rf_send - Invalid slot \"%s\", expecting 0-%d.", data.c_str(), RF_MAX_DATA - 1);
     return -1;
   }
 

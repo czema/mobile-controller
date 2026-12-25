@@ -1,4 +1,5 @@
 #include "ir.h"
+#include "slot.h"
 #include <IRremote.h>
 
 IRsend irsend;  // Hard coded to send on pin A5.
@@ -28,7 +29,7 @@ int func_ir_dump(String data) {
 
 int func_ir_erase(String data) {
   // Erase the IR data in this slot.
-  int slot = atoi(data);
+  int slot = parse_slot(data, 256);
   if (slot == 255) {
     // Special code that means "erase all".
     EEPROM.clear();
@@ -36,9 +37,9 @@ int func_ir_erase(String data) {
     Log.warn("Cleared EEPROM.");
 
     return 2;
-  } else if (slot > IR_MAX_DATA) {
-    Log.error("func_ir_erase - Cannot store more than %d codes.", IR_MAX_DATA);
-    return -1;  // Cannot store more than 64 codes.
+  } else if (slot < 0 || slot >= IR_MAX_DATA) {
+    Log.error("func_ir_erase - Invalid slot \"%s\", expecting 0-%d.", data.c_str(), IR_MAX_DATA - 1);
+    return -1;
   }
 
   Log.warn("func_ir_erase - Clearing slot %d.", slot);
@@ -52,10 +53,10 @@ int func_ir_recv(String data) {
   // The call to `decode` in `loop` will return true if a signal is received.
   // Store the type, value, and bits in memory at this slot.
 
-  int slot = atoi(data);
-  if (slot > IR_MAX_DATA) {
-    Log.error("func_ir_recv - Cannot store more than %d codes.", IR_MAX_DATA);
-    return -1;  // Cannot store more than 64 codes.
+  int slot = parse_slot(data, IR_MAX_DATA);
+  if (slot < 0) {
+    Log.error("func_ir_recv - Invalid slot \"%s\", expecting 0-%d.", data.c_str(), IR_MAX_DATA - 1);
+    return -1;
   }
 
   RGB.control(true);
@@ -77,9 +78,9 @@ int func_ir_recv(String data) {
 
 int func_ir_send(String data) {
   // Lookup the slot type/value/bits from memory.
-  int slot = atoi(data);
-  if (slot > IR_MAX_DATA) {
-    Log.error("func_ir_send - Cannot store more than %d codes.", IR_MAX_DATA);
+  int slot = parse_slot(data, IR_MAX_DATA);
+  if (slot < 0) {
+    Log.error("func_ir_send - Invalid slot \"%s\", expecting 0-%d.", data.c_str(), IR_MAX_DATA - 1);
     return -1;
   }
 
@@ -98,22 +99,27 @@ int func_ir_send(String data) {
   Log.info("func_ir_send - Sending type: %d, bits: %d, value: %lu", ir.type, ir.bits, ir.value);
 
   // Send immediately.
+  int result = 1;
   switch (ir.type) {
-    case 1:
+    case NEC:
       irsend.sendNEC(ir.value, ir.bits);
       break;
-    default: {
-      Log.warn("Unrecognized IR type %d. Expecting 1.", ir.type);
-
-      RGB.control(false);
-
-      return -3;
-    }
+    default:
+      Log.warn("Unrecognized IR type %d. Expecting %d.", ir.type, NEC);
+      result = -3;
+      break;
   }
 
-  RGB.control(false);
+  if (ir_recv_slot != -1) {
+    // Transmitting stops the receive timer.  If a recording was in progress, restart the receiver and put the
+    // "recording" color back so it keeps waiting for a signal.
+    irrecv.enableIRIn();
+    RGB.color(128, 0, 0);
+  } else {
+    RGB.control(false);
+  }
 
-  return 1;
+  return result;
 }
 
 void ir_setup() {}
@@ -124,6 +130,14 @@ void ir_loop() {
     // Store it in the designated slot.
     if (irrecv.decode(&results)) {
       Log.info("loop - IR received, type: %d, bits: %d, value: %lu", results.decode_type, results.bits, results.value);
+
+      // Only NEC codes can be sent back out.  Ignore anything else (other protocols, or noise decoded as UNKNOWN) and
+      // NEC repeat frames (sent while a button is held, they carry no button code), and keep waiting.
+      if (results.decode_type != NEC || results.bits == 0 || results.value == REPEAT) {
+        Log.info("loop - Ignoring IR signal that is not a NEC button code.");
+        irrecv.resume();
+        return;
+      }
 
       // Write to memory and store in EEPROM.
       store_ir_data(ir_recv_slot, (uint8_t)results.decode_type, (uint8_t)results.bits, results.value);
